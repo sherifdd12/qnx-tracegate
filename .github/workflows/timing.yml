@@ -1,0 +1,28 @@
+# Example CI gate. The QNX traces are recorded on the target (or in QEMU) by the
+# test stage and dumped with traceprinter; this job only needs Python.
+name: timing
+
+on: [push, pull_request]
+
+jobs:
+  tracegate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        run: python tests/test_tracegate.py
+      - name: Timing rules on the fixed build (must pass)
+        run: python -m tracegate check examples/traces/prio_demo-fixed.txt.gz --rules examples/prio_demo.rules.json --junit tracegate-fixed.xml --html tracegate-fixed.html
+      - name: Timing rules on the buggy build (must fail)
+        run: |
+          if python -m tracegate check examples/traces/prio_demo-bug.txt.gz --rules examples/prio_demo.rules.json --html tracegate-bug.html; then
+            echo "expected the buggy build to fail the timing gate"; exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tracegate-reports
+          path: tracegate-*.html

@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.kev
+build/
+dist/
+*.egg-info/
+tests/r.html
+video/build/
+video/*.mp4
+video/*.png

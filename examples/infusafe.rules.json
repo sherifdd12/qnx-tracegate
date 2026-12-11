@@ -1,0 +1,24 @@
+{
+  "rules": [
+    {
+      "id": "no-priority-inversion",
+      "type": "priority_inversion",
+      "max_us": 100
+    },
+    {
+      "id": "sample-delivery",
+      "type": "response_time",
+      "client": "sensord/1",
+      "server": "safetyd",
+      "percentile": 99,
+      "max_us": 500
+    },
+    {
+      "id": "sensor-wakeup-p99",
+      "type": "wakeup_latency",
+      "thread": "sensord/1",
+      "percentile": 99,
+      "max_us": 250
+    }
+  ]
+}

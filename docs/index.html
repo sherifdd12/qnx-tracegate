@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TraceGate · real-time timing checks for QNX 8.0 kernel traces</title>
+<style>
+body{margin:0;background:#0d1117;color:#e6edf3;font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:40px 24px}h1{margin:0 0 6px}p.s{color:#8b98a5;margin:0 0 28px}
+a{color:#58a6ff}.r{display:block;background:#161b22;border:1px solid #283039;border-radius:10px;padding:14px 18px;margin:12px 0;text-decoration:none;color:#e6edf3}
+.r b{color:#58a6ff}.r span{color:#8b98a5;font-size:14px}.f{color:#f85149;font-weight:700}.p{color:#3fb950;font-weight:700}
+img{width:100%;border-radius:10px;border:1px solid #283039;margin-top:20px}
+</style></head><body><main>
+<h1>TraceGate</h1>
+<p class="s">Real-time timing checks for QNX 8.0 kernel traces: find priority inversions, measure latencies, fail CI on timing regressions.</p>
+<p>Example reports, each generated from a real one-second QNX 8.0 kernel trace (<code>tracelogger -w</code>, QEMU/KVM, 4 CPUs):</p>
+<a class="r" href="report-bug.html"><b>prio_demo, buggy build</b> <span class="f">FAIL</span><br><span>Channel created with _NTO_CHF_FIXED_PRIORITY: 47 priority inversions, a medium-priority thread runs 8.8 ms while a priority-50 client waits.</span></a>
+<a class="r" href="report-fixed.html"><b>prio_demo, fixed build</b> <span class="p">PASS</span><br><span>Priority inheritance works: the server runs at the client's priority, response time max 1.75 ms.</span></a>
+<a class="r" href="report-infusafe.html"><b>InfuSafe infusion pump</b> <span class="p">PASS</span><br><span>A 1 kHz sensor → safety controller → pump driver chain: no inversion, message p99 57 µs.</span></a>
+<p><a href="https://github.com/sherifdd12/qnx-tracegate">Source code, docs and CI example on GitHub</a></p>
+<img src="timeline.png" alt="TraceGate timeline: client blocked at priority 50, server ready at priority 10, hog running at priority 30">
+</main></body></html>

@@ -1,0 +1,24 @@
+{
+  "rules": [
+    {
+      "id": "no-priority-inversion",
+      "type": "priority_inversion",
+      "max_us": 100
+    },
+    {
+      "id": "client-response-time",
+      "type": "response_time",
+      "client": "prio_demo/client",
+      "server": "prio_demo",
+      "percentile": 100,
+      "max_us": 2500
+    },
+    {
+      "id": "client-wakeup-p99",
+      "type": "wakeup_latency",
+      "thread": "prio_demo/client",
+      "percentile": 99,
+      "max_us": 500
+    }
+  ]
+}
