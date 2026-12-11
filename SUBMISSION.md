@@ -78,7 +78,7 @@ The demo program and the target image were built with QNX SDP 8.0 (`qcc -Vgcc_nt
 
 - A real bug class, made visible: one flag on `ChannelCreate()` and the client's response time goes from 1 ms to 10 ms with nothing in the logs. TraceGate catches it, names the thread that ran instead, and fails the build.
 - It works on a real multi-process system (InfuSafe) without tuning, and stays quiet when there is nothing wrong.
-- No dependencies, about 1,000 lines of Python, a test suite on real QNX traces, and a working CI example.
+- No dependencies, under 800 lines of Python, a test suite on real QNX traces, and a working CI example.
 
 ## What we learned
 
