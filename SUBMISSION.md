@@ -12,7 +12,7 @@
 
 **Example reports (live):** https://sherifdd12.github.io/qnx-tracegate/
 
-**Video:** (YouTube link)
+**Video:** https://youtu.be/gfl6Y7ZLYgc
 
 **Built with:** qnx, qnx-sdp-8.0, tracelogger, traceprinter, python, c, qemu, github-actions, html, javascript
 
