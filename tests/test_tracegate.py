@@ -2,8 +2,11 @@
 
 Uses the two real QNX 8.0 traces in examples/traces (traceprinter text, so no
 SDP is needed)."""
+import io
 import os
 import sys
+import tempfile
+from contextlib import redirect_stderr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -13,7 +16,7 @@ from tracegate.analysis import analyze  # noqa: E402
 from tracegate.cli import main  # noqa: E402
 from tracegate.parser import load  # noqa: E402
 from tracegate.report import render  # noqa: E402
-from tracegate.rules import check, load_rules  # noqa: E402
+from tracegate.rules import FastModeTraceError, check, load_rules  # noqa: E402
 
 BUG = os.path.join(ROOT, "examples", "traces", "prio_demo-bug.txt.gz")
 FIXED = os.path.join(ROOT, "examples", "traces", "prio_demo-fixed.txt.gz")
@@ -74,6 +77,40 @@ def test_cli_exit_codes_and_report(tmp_path=None):
 
 def test_report_renders_without_rules():
     assert "<canvas" in render(an(BUG), BUG)
+
+
+def test_fast_mode_trace_exits_2_on_priority_inversion_rule():
+    sample = (
+        "TRACE_CYCLES_PER_SEC:: 1000000000\n"
+        "TRACE_CPU_NUM:: 1\n"
+        "t:0x00001000 CPU:00 PROCESS :PROCCREATE_NAME pid:10 name:prio_demo\n"
+        "t:0x00001100 CPU:00 PROCESS :PROCTHREAD_NAME pid:10 tid:1 name:client\n"
+        "t:0x00002000 CPU:00 THREAD  :THREADY pid:10 tid:1\n"
+        "t:0x00003000 CPU:00 THREAD  :THRUNNING pid:10 tid:1\n"
+    )
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+        f.write(sample)
+        path = f.name
+    try:
+        a = analyze(load(path))
+        assert not a.has_priorities
+        try:
+            check(a, [{"id": "no-inv", "type": "priority_inversion", "max_us": 100}])
+            assert False, "expected FastModeTraceError"
+        except FastModeTraceError as exc:
+            assert "tracelogger -w" in str(exc)
+
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = main(["check", path, "--rules", RULES])
+        assert rc == 2
+        assert "tracelogger -w" in err.getvalue()
+
+        # Non-priority rules (e.g. wakeup_latency) still run cleanly on fast-mode traces.
+        res = check(a, [{"id": "wake", "type": "wakeup_latency", "thread": "prio_demo/client", "max_us": 500}])
+        assert len(res) == 1 and res[0].passed
+    finally:
+        os.remove(path)
 
 
 if __name__ == "__main__":

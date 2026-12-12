@@ -95,6 +95,10 @@ class Analysis:
     def pname(self, pid: int) -> str:
         return self.procs.get(pid, str(pid))
 
+    @property
+    def has_priorities(self) -> bool:
+        return any(t.max_prio >= 0 for t in self.threads.values())
+
 
 def _short(path: str) -> str:
     return os.path.basename(path.strip().lstrip("./")) or path

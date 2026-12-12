@@ -35,7 +35,7 @@ TraceGate is a command-line tool (plain Python, no dependencies) with four comma
 | `tracegate capture --target root@board --run ./app --seconds 2` | Records a wide-mode kernel trace on the QNX target over ssh with `tracelogger -w` and copies it back. |
 | `tracegate summary run.kev` | The main findings as text. |
 | `tracegate report run.kev -o report.html` | One self-contained HTML report: verdict, priority inversions, message response times, per-thread wakeup latency and CPU share, and a zoomable timeline of every thread. |
-| `tracegate check run.kev --rules timing.json --junit out.xml` | PASS/FAIL per timing rule, exit code 1 on failure, JUnit XML for CI. |
+| `tracegate check run.kev --rules timing.json --junit out.xml` | PASS/FAIL per timing rule, exit code 1 on failure (exit code 2 if a `priority_inversion` rule runs on a fast-mode trace), JUnit XML for CI. |
 
 What it finds:
 
@@ -71,7 +71,7 @@ The demo program and the target image were built with QNX SDP 8.0 (`qcc -Vgcc_nt
 
 - **Harmless waits looked like inversions.** Our first metric counted any time a server sat ready below its client's priority. On InfuSafe it flagged the sensor → safety-controller path, where the server simply waits a few microseconds for a CPU that is busy with *higher*-priority work. That is not an inversion. The metric now counts only the run time of threads whose priority lies *between* server and client, which is the actual definition, and InfuSafe passes cleanly.
 - **Linking a message to its reply.** A send and its reply are logged on different CPUs, and the reply event names the client process, not the thread. We track the running thread on every CPU to attribute each event to the right thread.
-- **Wide mode or nothing.** Fast-mode traces drop the priority field, so the inversion check cannot work. TraceGate detects that and tells you to record with `tracelogger -w`.
+- **Wide mode or nothing.** Fast-mode traces drop the priority field, so the inversion check cannot work. `tracegate check` detects a trace without priorities, exits with code 2 instead of silently passing, and tells you to record with `tracelogger -w` (the HTML report also flags it).
 - **Measuring the measurement.** When we recorded two demo runs back to back, the first was still running and disturbed the second. A tool like this is only useful if its inputs are honest, so the capture flow and the docs make the run-under-test explicit.
 
 ## Accomplishments that we're proud of

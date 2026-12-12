@@ -41,7 +41,7 @@ The program still works. It just answers late when a medium-priority thread is b
 | `tracegate capture --target root@board --seconds 2 -o run.kev` | Records a wide-mode kernel trace on the target over ssh (optionally starts your program first with `--run`). |
 | `tracegate summary run.kev` | The main findings as text: inversions, slowest wakeups. |
 | `tracegate report run.kev -o report.html` | One self-contained HTML file: verdict, inversion table, message response times, thread table, zoomable timeline. No network needed. |
-| `tracegate check run.kev --rules timing.json --junit out.xml` | PASS/FAIL per rule, exit code 1 on failure, JUnit XML for CI. |
+| `tracegate check run.kev --rules timing.json --junit out.xml` | PASS/FAIL per rule, exit code 1 on failure (exit code 2 if a `priority_inversion` rule runs on a fast-mode trace without priorities), JUnit XML for CI. |
 
 What it measures, per thread and per message channel:
 
@@ -90,7 +90,7 @@ tracegate capture --target root@192.168.1.20 --run "/data/myapp" --seconds 2 -o 
 tracegate check run.kev --rules timing.json --html report.html
 ```
 
-A `.kev` file is decoded with the SDP's `traceprinter`. TraceGate also reads the text that `traceprinter` prints (`.txt` or `.txt.gz`), so the CI machine that checks the rules does not need the SDP: dump the trace where it is recorded, check it anywhere. Always record in **wide mode** (`tracelogger -w`, which `capture` uses): only wide mode records thread priorities.
+A `.kev` file is decoded with the SDP's `traceprinter`. TraceGate also reads the text that `traceprinter` prints (`.txt` or `.txt.gz`), so the CI machine that checks the rules does not need the SDP: dump the trace where it is recorded, check it anywhere. Always record in **wide mode** (`tracelogger -w`, which `capture` uses): only wide mode records thread priorities. If you run `tracegate check` with a `priority_inversion` rule on a fast-mode trace, it refuses to silently pass and exits with code `2`, telling you to re-record with `tracelogger -w`.
 
 ### In CI
 

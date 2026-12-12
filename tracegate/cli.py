@@ -16,7 +16,7 @@ from . import __version__
 from .analysis import analyze, percentile
 from .parser import load
 from .report import render
-from .rules import check, junit, load_rules
+from .rules import FastModeTraceError, check, junit, load_rules
 
 
 def _ssh_opts(port: int) -> list:
@@ -44,7 +44,11 @@ def cmd_capture(a) -> int:
 
 def cmd_report(a) -> int:
     an = analyze(load(a.trace))
-    results = check(an, load_rules(a.rules)) if a.rules else None
+    try:
+        results = check(an, load_rules(a.rules)) if a.rules else None
+    except FastModeTraceError as exc:
+        print(f"tracegate: error: {a.trace}: {exc}", file=sys.stderr)
+        return 2
     with open(a.output, "w", encoding="utf-8") as f:
         f.write(render(an, a.trace, results))
     print(f"wrote {a.output}")
@@ -60,7 +64,11 @@ def _print_results(results) -> None:
 
 def cmd_check(a) -> int:
     an = analyze(load(a.trace))
-    results = check(an, load_rules(a.rules))
+    try:
+        results = check(an, load_rules(a.rules))
+    except FastModeTraceError as exc:
+        print(f"tracegate: error: {a.trace}: {exc}", file=sys.stderr)
+        return 2
     print(f"tracegate {__version__}: {a.trace}: {len(an.trace.events):,} events, "
           f"{an.us(an.t1 - an.t0) / 1000:.0f} ms, {an.trace.num_cpus} CPUs")
     _print_results(results)

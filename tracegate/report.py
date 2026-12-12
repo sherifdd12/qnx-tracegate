@@ -108,7 +108,7 @@ def render(a: Analysis, source: str, results: list | None = None) -> str:
                  "cpus": a.trace.num_cpus, "date": h.get("TRACE_DATE", ""),
                  "duration_ms": round(a.us(a.t1 - a.t0) / 1000, 1), "events": len(a.trace.events),
                  "threads": len(a.threads), "exchanges": len(a.exchanges),
-                 "wide": any("priority" in e.args for e in a.trace.events[:5000])},
+                 "wide": a.has_priorities},
         "results": [r.__dict__ for r in (results or [])],
         "inversions": inv,
         "exchanges": _exchange_groups(a)[:200],

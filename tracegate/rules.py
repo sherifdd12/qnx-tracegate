@@ -25,6 +25,10 @@ from xml.sax.saxutils import escape
 from .analysis import Analysis, percentile
 
 
+class FastModeTraceError(ValueError):
+    """Raised when a priority-dependent rule runs on a trace without thread priorities."""
+
+
 @dataclass
 class Result:
     id: str
@@ -45,6 +49,11 @@ def check(a: Analysis, rules: list) -> list:
         rid, kind, limit = r.get("id", r["type"]), r["type"], float(r["max_us"])
         pct = float(r.get("percentile", 100))
         if kind == "priority_inversion":
+            if not a.has_priorities:
+                raise FastModeTraceError(
+                    "trace has no thread priorities (fast-mode trace); cannot evaluate "
+                    f"priority_inversion rule '{rid}'. Record in wide mode with 'tracelogger -w'."
+                )
             xs = [x for x in a.exchanges if x.inversion_cycles > 0
                   and _match(a.tname(x.client), r.get("client"))
                   and _match(a.pname(x.server_pid), r.get("server"))]
