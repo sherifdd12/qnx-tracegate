@@ -113,6 +113,57 @@ def test_fast_mode_trace_exits_2_on_priority_inversion_rule():
         os.remove(path)
 
 
+def test_inversion_sweep_long_blocker_and_smp_cap():
+    """Sweep must catch a blocker that started >100 intervals earlier, and must never
+    let inversion_cycles exceed server_wait_cycles when multiple CPUs run blockers at once."""
+    lines = [
+        "TRACE_CYCLES_PER_SEC:: 1000000",
+        "TRACE_CPU_NUM:: 4",
+        "t:0x00000001 CPU:00 PROCESS :PROCCREATE_NAME pid:10 name:app",
+        "t:0x00000002 CPU:00 PROCESS :PROCTHREAD_NAME pid:10 tid:1 name:client",
+        "t:0x00000003 CPU:00 PROCESS :PROCTHREAD_NAME pid:10 tid:2 name:server",
+        "t:0x00000004 CPU:00 PROCESS :PROCTHREAD_NAME pid:10 tid:3 name:hog1",
+        "t:0x00000005 CPU:00 PROCESS :PROCTHREAD_NAME pid:10 tid:4 name:hog2",
+        "t:0x00000006 CPU:00 PROCESS :PROCTHREAD_NAME pid:10 tid:5 name:noise",
+        # hog1 and hog2 start running at t=100 on CPUs 1 and 2 and stay running past t=5000.
+        "t:0x00000064 CPU:01 THREAD  :THRUNNING pid:10 tid:3 priority:30",
+        "t:0x00000064 CPU:02 THREAD  :THRUNNING pid:10 tid:4 priority:30",
+    ]
+    # Emit 120 unrelated RUNNING intervals on CPU 3 before the exchange (defeats any -64 hack).
+    for i in range(120):
+        t_on = 200 + i * 20
+        t_off = t_on + 10
+        lines.append(f"t:0x{t_on:08x} CPU:03 THREAD  :THRUNNING pid:10 tid:5 priority:5")
+        lines.append(f"t:0x{t_off:08x} CPU:03 THREAD  :THRECEIVE pid:10 tid:5 priority:5")
+
+    # Client (prio 50) sends at t=3000; server (prio 10) sits READY from t=3000..4000 (1000 cycles),
+    # then runs 4000..4200 and replies at t=4200. Both hog1 & hog2 ran across the entire READY window.
+    lines += [
+        f"t:0x{2990:08x} CPU:00 THREAD  :THRUNNING pid:10 tid:1 priority:50",
+        f"t:0x{3000:08x} CPU:00 COMM    :SND_MESSAGE pid:10",
+        f"t:0x{3000:08x} CPU:00 THREAD  :THREPLY pid:10 tid:1 priority:50",
+        f"t:0x{3000:08x} CPU:00 THREAD  :THREADY pid:10 tid:2 priority:10",
+        f"t:0x{4000:08x} CPU:00 THREAD  :THRUNNING pid:10 tid:2 priority:10",
+        f"t:0x{4200:08x} CPU:00 COMM    :REPLY_MESSAGE pid:10 tid:1",
+        f"t:0x{5000:08x} CPU:01 THREAD  :THRECEIVE pid:10 tid:3 priority:30",
+        f"t:0x{5000:08x} CPU:02 THREAD  :THRECEIVE pid:10 tid:4 priority:30",
+    ]
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+        path = f.name
+    try:
+        a = analyze(load(path))
+        assert len(a.exchanges) == 1
+        x = a.exchanges[0]
+        assert x.server_wait_cycles == 1000
+        # Wall-clock union is 1000 (not 2000 from summing CPU 1 + CPU 2).
+        assert x.inversion_cycles == 1000
+        assert x.inversion_cycles <= x.server_wait_cycles
+        assert set(a.tname(k) for k in x.blockers) == {"app/hog1", "app/hog2"}
+    finally:
+        os.remove(path)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

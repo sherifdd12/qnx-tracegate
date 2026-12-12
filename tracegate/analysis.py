@@ -20,6 +20,7 @@ every MsgSend() with its MsgReply(). On top of that it measures:
 from __future__ import annotations
 
 import bisect
+import heapq
 import os
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -182,6 +183,23 @@ def analyze(trace: Trace) -> Analysis:
     return a
 
 
+def _union_cycles(spans: list) -> int:
+    """Total wall-clock cycles covered by a list of (start, end) spans."""
+    if not spans:
+        return 0
+    spans.sort()
+    total = 0
+    cur_s, cur_e = spans[0]
+    for s, e in spans[1:]:
+        if s <= cur_e:
+            if e > cur_e:
+                cur_e = e
+        else:
+            total += cur_e - cur_s
+            cur_s, cur_e = s, e
+    return total + (cur_e - cur_s)
+
+
 def _find_inversions(a: Analysis) -> None:
     """For each exchange: time the handling server thread was READY at a
     priority below the client's, and who ran instead."""
@@ -190,14 +208,17 @@ def _find_inversions(a: Analysis) -> None:
         t.intervals.sort(key=lambda iv: iv.start)
         by_start[k] = [iv.start for iv in t.intervals]
 
-    running_ivs = []      # all RUNNING intervals, for "who ran meanwhile"
+    running_ivs = []      # all RUNNING intervals: (start, end, prio, thread_key)
     for k, t in a.threads.items():
         for iv in t.intervals:
-            if iv.state == "RUNNING":
+            if iv.state == "RUNNING" and iv.end > iv.start:
                 running_ivs.append((iv.start, iv.end, iv.prio, k))
     running_ivs.sort()
-    starts = [r[0] for r in running_ivs]
 
+    # Collect all server READY windows across exchanges for a sweep-line pass.
+    # Each entry: (lo, hi, sprio, exchange)
+    all_windows = []
+    blockers_by_ex: dict = {}
     for x in a.exchanges:
         s = x.server_thread
         if s is None or s not in a.threads:
@@ -215,18 +236,59 @@ def _find_inversions(a: Analysis) -> None:
             continue
         x.server_wait_cycles = sum(hi - lo for lo, hi, _ in windows)
         x.server_ready_prio = min(p for _, _, p in windows)
-        blockers: dict = defaultdict(int)
+        blockers_by_ex[id(x)] = (x, defaultdict(int))
         for lo, hi, sprio in windows:
-            j = max(0, bisect.bisect_left(starts, lo) - 64)
-            while j < len(running_ivs) and running_ivs[j][0] < hi:
-                rs, re_, rp, rk = running_ivs[j]
-                if sprio < rp < x.client_prio and rk not in (x.client, s):
-                    ov = min(re_, hi) - max(rs, lo)
-                    if ov > 0:
-                        blockers[rk] += ov
-                j += 1
-        x.blockers = dict(blockers)
-        x.inversion_cycles = sum(blockers.values())
+            all_windows.append((lo, hi, sprio, x))
+
+    all_windows.sort(key=lambda w: w[0])
+
+    # Sweep-line: `active` holds RUNNING intervals with start < lo and end > lo
+    # (min-heap keyed by end). At most one per CPU is active at any instant.
+    active: list = []
+    r_idx = 0
+    n_run = len(running_ivs)
+
+    for lo, hi, sprio, x in all_windows:
+        while r_idx < n_run and running_ivs[r_idx][0] < lo:
+            rs, re_, rp, rk = running_ivs[r_idx]
+            if re_ > lo:
+                heapq.heappush(active, (re_, rs, rp, rk))
+            r_idx += 1
+        while active and active[0][0] <= lo:
+            heapq.heappop(active)
+
+        s = x.server_thread
+        bmap = blockers_by_ex[id(x)][1]
+        spans = []
+
+        for re_, rs, rp, rk in active:
+            if sprio < rp < x.client_prio and rk not in (x.client, s):
+                ov_s = lo if rs < lo else rs
+                ov_e = hi if re_ > hi else re_
+                if ov_e > ov_s:
+                    bmap[rk] += ov_e - ov_s
+                    spans.append((ov_s, ov_e))
+
+        k = r_idx
+        while k < n_run and running_ivs[k][0] < hi:
+            rs, re_, rp, rk = running_ivs[k]
+            if sprio < rp < x.client_prio and rk not in (x.client, s):
+                ov_s = lo if rs < lo else rs
+                ov_e = hi if re_ > hi else re_
+                if ov_e > ov_s:
+                    bmap[rk] += ov_e - ov_s
+                    spans.append((ov_s, ov_e))
+            k += 1
+
+        if spans:
+            # Union of blocker spans within this READY window cannot exceed (hi - lo),
+            # so summed across disjoint windows x.inversion_cycles <= x.server_wait_cycles.
+            x.inversion_cycles += _union_cycles(spans)
+
+    for x, bmap in blockers_by_ex.values():
+        x.blockers = dict(bmap)
+        if x.inversion_cycles > x.server_wait_cycles:
+            x.inversion_cycles = x.server_wait_cycles
 
 
 def percentile(sorted_vals: list, p: float) -> float:
