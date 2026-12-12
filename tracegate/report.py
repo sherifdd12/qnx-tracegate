@@ -76,6 +76,18 @@ def _timeline(a: Analysis, inv: list) -> dict:
     want: list = []
     for x in sorted((x for x in a.exchanges if x.inversion_cycles > 0), key=lambda x: -x.inversion_cycles)[:1]:
         want += [x.client, x.server_thread] + sorted(x.blockers, key=lambda k: -x.blockers[k])
+    # Promote application threads (custom-named non-system processes involved in exchanges)
+    # so fixed/passing traces also display the workload threads at the top of the timeline.
+    sys_prefixes = ("procnto", "devb-", "io-", "fs-", "sshd", "tracelogger", "slogger", "pipe", "random", "dumper", "ksh", "sh")
+    app_pids = {
+        k[0] for x in a.exchanges for k in (x.client, x.server_thread)
+        if k is not None and not a.pname(k[0]).startswith(sys_prefixes)
+    }
+    app_threads = sorted(
+        (k for k, t in a.threads.items() if k[0] in app_pids and t.run_cycles > 0 and not _is_idle(a, k)),
+        key=lambda k: (-a.threads[k].max_prio, -a.threads[k].run_cycles),
+    )
+    want += app_threads
     rest = sorted((k for k, t in a.threads.items()
                    if t.run_cycles > 0 and not _is_idle(a, k)),
                   key=lambda k: (-a.threads[k].max_prio, -a.threads[k].run_cycles))
@@ -95,7 +107,13 @@ def _timeline(a: Analysis, inv: list) -> dict:
         pad = max(2000.0, (hi - lo) * 1.5)
         view = [max(0.0, lo - pad), hi + pad]
     else:
-        view = [0.0, min(a.us(a.t1 - a.t0), 50000.0)]
+        # Center on an early application exchange (if any) at a readable ~15 ms span.
+        app_ex = [x for x in a.exchanges if x.client[0] in app_pids]
+        if app_ex:
+            mid = a.us(app_ex[min(2, len(app_ex) - 1)].t_send - a.t0)
+            view = [max(0.0, mid - 3000.0), min(a.us(a.t1 - a.t0), mid + 12000.0)]
+        else:
+            view = [0.0, min(a.us(a.t1 - a.t0), 50000.0)]
     return {"lanes": lanes, "marks": marks, "view": view, "end": a.us(a.t1 - a.t0)}
 
 
@@ -133,7 +151,8 @@ h2{margin:0 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:1px;co
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--l);vertical-align:top}
 th{color:var(--d);font-weight:500;font-size:12px;cursor:pointer;user-select:none}
-td.n,th.n{text-align:right}
+td.n,th.n{text-align:right;white-space:nowrap}
+#rules td:first-child,#rules td:nth-child(2){white-space:nowrap}
 .pass{color:var(--ok);font-weight:700}.fail{color:var(--bad);font-weight:700}
 .cards{display:flex;gap:12px;flex-wrap:wrap}.card{background:#0f141a;border:1px solid var(--l);border-radius:8px;padding:10px 14px;min-width:130px}
 .card .v{font-size:22px;font-weight:700}.card .k{color:var(--d);font-size:12px}

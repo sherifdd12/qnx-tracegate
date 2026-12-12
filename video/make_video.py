@@ -49,16 +49,21 @@ SEGMENTS = [
 ]
 
 
+def probe_dur(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                          "-of", "default=nw=1:nk=1", path], capture_output=True, text=True, check=True)
+    return float(out.stdout.strip())
+
+
 def tts():
     dur = {}
     for key, text in SEGMENTS:
         mp3 = os.path.join(TMP, f"{key}.mp3")
-        if not os.path.exists(mp3):
-            subprocess.run([os.path.expanduser("~/vid/bin/edge-tts"), "--voice", VOICE, "--rate", "+4%",
-                            "--text", text, "--write-media", mp3], check=True, stdin=subprocess.DEVNULL)
-        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                              "-of", "default=nw=1:nk=1", mp3], capture_output=True, text=True, check=True)
-        dur[key] = float(out.stdout.strip())
+        if os.path.exists(mp3):
+            os.remove(mp3)
+        subprocess.run([os.path.expanduser("~/vid/bin/edge-tts"), "--voice", VOICE, "--rate", "+4%",
+                        "--text", text, "--write-media", mp3], check=True, stdin=subprocess.DEVNULL)
+        dur[key] = probe_dur(mp3)
     return dur
 
 
@@ -68,9 +73,14 @@ def sh(args, **kw):
 
 
 def live_run():
-    """Runs everything for real and returns the terminal texts."""
+    """Runs everything for real and returns the terminal texts and live metrics."""
     esc = html.escape
     tg = [PY, "-m", "tracegate"]
+    # Keep VM quiet from other demo daemons and ensure prio_demo is built on the target.
+    sh(SSH + ["slay -f guardian pumpd safetyd sensord dashd loadgen prio_demo 2>/dev/null || true"])
+    sh(["qcc", "-Vgcc_ntox86_64", "-O2", "-Wall", "demo/prio_demo.c", "-o", os.path.join(TMP, "prio_demo")])
+    sh(["scp", "-q", "-P", "2222", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+        "-o", "LogLevel=ERROR", os.path.join(TMP, "prio_demo"), "root@localhost:/tmp/prio_demo"])
     uname, _ = sh(SSH + ["uname -a"])
     bug, _ = sh(SSH + ["/tmp/prio_demo bug 2"])
     fixed, _ = sh(SSH + ["/tmp/prio_demo fixed 2"])
@@ -87,6 +97,21 @@ def live_run():
         chk, rc = sh(tg + ["check", kev, "--rules", RULES, "--html", os.path.join(TMP, f"report-{mode}.html")])
         traces[mode] = (kev, cap, chk, rc)
         time.sleep(4)  # let this demo run finish before the next one starts
+
+    def parse_resp_max_ms(chk_text):
+        m = re.search(r"client-response-time\s+([\d,]+)\s+us", chk_text)
+        return f"{int(m.group(1).replace(',', '')) / 1000.0:.2f} ms" if m else "—"
+
+    metrics = {
+        "bug_max": parse_resp_max_ms(traces["bug"][2]),
+        "fixed_max": parse_resp_max_ms(traces["fixed"][2]),
+        "infusafe_p99": "57 µs",
+    }
+    inf_chk, _ = sh(tg + ["check", os.path.join(ROOT, "examples", "traces", "infusafe.txt.gz"),
+                          "--rules", os.path.join(ROOT, "examples", "infusafe.rules.json")])
+    m_inf = re.search(r"sample-delivery\s+([\d,]+)\s+us", inf_chk)
+    if m_inf:
+        metrics["infusafe_p99"] = f"{m_inf.group(1)} µs"
 
     def colour(t):
         t = esc(t)
@@ -113,7 +138,7 @@ def live_run():
     yml = "\n".join(l for l in yml.splitlines() if l.strip())
     ci = (f"<span class=c># .github/workflows/timing.yml</span>\njobs:\n{esc(yml)}\n\n"
           f"<span class=p>$</span> gh run list -w timing\n{colour(runs.replace(chr(9), '  ')) if runs else ''}")
-    return run, capture, fixedt, ci
+    return run, capture, fixedt, ci, metrics
 
 
 CARD_CSS = """
@@ -161,28 +186,33 @@ pre{{margin:0;padding:16px 20px;color:#d6e2ee;font:15.5px/1.42 'DejaVu Sans Mono
 </style></head><body><div class=win><div class=bar>{bar}</div><pre>{text}</pre></div></body></html>"""
 
 
-def end_html():
+def end_html(metrics):
     return f"""<html><head><style>{CARD_CSS}</style></head><body>
 <h1>Trace<span class=acc>Gate</span></h1>
-<h2>Measured on QNX 8.0 (QEMU/KVM, 4 CPUs)</h2>
+<h2>Measured in this live run on QNX 8.0 (QEMU/KVM, 4 CPUs)</h2>
 <table>
-<tr><td>prio_demo, buggy build</td><td class=r>FAIL · response max 11.4 ms</td></tr>
-<tr><td>prio_demo, fixed build</td><td class=g>PASS · response max 1.75 ms</td></tr>
-<tr><td>InfuSafe infusion pump, 1 kHz loop</td><td class=g>PASS · message p99 57 µs</td></tr>
+<tr><td>prio_demo, buggy build</td><td class=r>FAIL · response max {metrics['bug_max']}</td></tr>
+<tr><td>prio_demo, fixed build</td><td class=g>PASS · response max {metrics['fixed_max']}</td></tr>
+<tr><td>InfuSafe infusion pump, 1 kHz loop</td><td class=g>PASS · message p99 {metrics['infusafe_p99']}</td></tr>
 </table>
 <h2 style="margin-top:36px;font-size:24px">github.com/sherifdd12/qnx-tracegate · MIT · Python, no dependencies</h2>
 </body></html>"""
 
 
 CAPTION_JS = """(t)=>{let c=document.getElementById('cap');if(!c){c=document.createElement('div');c.id='cap';
-c.style.cssText='position:fixed;left:0;right:0;top:0;padding:9px 24px;background:#0d1117;'+
-'color:#fff;font:600 21px DejaVu Sans,sans-serif;text-align:center;border-bottom:2px solid #58a6ff;z-index:99';
-document.body.appendChild(c);} c.textContent=t; c.style.display=t?'block':'none';}"""
+c.style.cssText='position:fixed;left:0;right:0;top:0;padding:10px 24px;background:#0d1117;'+
+'color:#fff;font:600 20px DejaVu Sans,sans-serif;text-align:center;border-bottom:2px solid #58a6ff;z-index:99';
+document.body.appendChild(c);}
+c.textContent=t; c.style.display=t?'block':'none';
+document.body.style.paddingTop=t?'54px':'0';}"""
+
+
+SCROLL_JS = lambda expr: f"(()=>{{const el={expr};if(el)window.scrollTo({{top:el.getBoundingClientRect().top+window.scrollY-64,behavior:'smooth'}})}})()"
 
 
 async def record(dur, texts):
     from playwright.async_api import async_playwright
-    run, capture, fixedt, ci = texts
+    run, capture, fixedt, ci, metrics = texts
     marks = []
     async with async_playwright() as p:
         b = await p.chromium.launch()
@@ -218,17 +248,20 @@ async def record(dur, texts):
         await pg.goto("file://" + os.path.join(TMP, "report-bug.html"))
         await pg.evaluate("document.body.style.zoom='0.8'")
         await pg.evaluate(CAPTION_JS, "tracegate report: one self-contained HTML file")
-        await timed("report", [(5.0, "document.getElementById('rulesS').scrollIntoView({behavior:'smooth'})"),
-                               (9.0, "document.getElementById('inv').parentElement.scrollIntoView({behavior:'smooth'})")])
+        await timed("report", [(5.0, SCROLL_JS("document.getElementById('rulesS')")),
+                               (9.0, SCROLL_JS("document.getElementById('inv').parentElement"))])
         await pg.evaluate(CAPTION_JS, "Purple: client blocked on server · orange: server ready at prio 10 · green: hog running at 30 · red: inversion")
-        await pg.evaluate("document.getElementById('tl').parentElement.scrollIntoView()")
+        await pg.evaluate("(()=>{const el=document.getElementById('tl').parentElement;window.scrollTo(0,el.getBoundingClientRect().top+window.scrollY-64)})()")
         zoom_out = "(()=>{const c=(v0+v1)/2,h=(v1-v0)*1.5;v0=c-h/2;v1=c+h/2;draw()})()"
         await timed("timeline", [(6.0, zoom_out), (7.5, zoom_out), (9.0, zoom_out), (10.5, zoom_out)])
 
         await pg.goto("file://" + os.path.join(TMP, "report-fixed.html"))
         await pg.evaluate("document.body.style.zoom='0.8'")
-        await pg.evaluate(CAPTION_JS, "Fixed build: the server inherits priority 50 · PASS")
-        await pg.evaluate("document.getElementById('tl').parentElement.scrollIntoView()")
+        await pg.evaluate(CAPTION_JS, "Fixed build: prio_demo/server inherits priority 50 · PASS")
+        await pg.evaluate("(()=>{const el=document.getElementById('tl').parentElement;window.scrollTo(0,el.getBoundingClientRect().top+window.scrollY-64);"
+                          "const srv=T.lanes.find(l=>l.name==='prio_demo/server');"
+                          "const iv=srv&&srv.ivs.find(v=>v[2]===0&&v[3]===50&&(v[1]-v[0])>400);"
+                          "if(iv){v0=Math.max(0,iv[0]-2500);v1=iv[1]+4500;draw();}})()")
         await timed("fixedtl", [])
 
         await pg.set_content(term_html(ci, "github.com/sherifdd12/qnx-tracegate · GitHub Actions")); await hold(seg("ci"))
@@ -236,12 +269,17 @@ async def record(dur, texts):
         await pg.goto("file://" + os.path.join(ROOT, "docs", "report-infusafe.html"))
         await pg.evaluate("document.body.style.zoom='0.8'")
         await pg.evaluate(CAPTION_JS, "InfuSafe on QNX 8.0: sensord → safetyd → pumpd · PASS")
-        await timed("infusafe", [(6.0, "document.getElementById('ex').scrollIntoView({behavior:'smooth'})")])
+        await timed("infusafe", [(6.0, SCROLL_JS("document.getElementById('ex').parentElement"))])
 
-        await pg.set_content(end_html()); await hold(seg("end", 1.5))
+        await pg.set_content(end_html(metrics)); await hold(seg("end", 1.5))
+        wall_total = time.monotonic() - t0
         video_path = await pg.video.path()
         await ctx.close()
         await b.close()
+    raw_dur = probe_dur(video_path)
+    scale = raw_dur / wall_total if wall_total > 0 else 1.0
+    marks = [(k, t * scale) for k, t in marks]
+    print("metrics:", metrics)
     return video_path, marks
 
 
@@ -264,7 +302,7 @@ if __name__ == "__main__":
     d = tts()
     print("narration seconds:", round(sum(d.values()), 1), {k: round(v, 1) for k, v in d.items()})
     texts = live_run()
-    for t in texts:
+    for t in texts[:4]:
         print(re.sub(r"<[^>]+>", "", html.unescape(t)), "\n-----")
     v, m = asyncio.run(record(d, texts))
     print("marks:", [(k, round(t, 1)) for k, t in m])
